@@ -1,0 +1,74 @@
+name: CI
+
+# When this workflow runs.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Lets you trigger a run by hand from the Actions tab.
+  workflow_dispatch:
+
+# Only read the repository. A workflow gets a token automatically, and narrowing
+# what it can do limits the damage if a dependency ever turns hostile.
+permissions:
+  contents: read
+
+# A second push supersedes the first: cancel the older run instead of paying for
+# a result nobody is waiting for.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and unit test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Install the .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          # Reads the version from global.json, so CI uses exactly the SDK the
+          # project pins rather than whatever happens to be newest.
+          global-json-file: global.json
+
+      # Restoring downloads every NuGet package. Caching them keeps later runs to
+      # seconds. The key includes a hash of the project files, so the cache is
+      # rebuilt only when a dependency actually changes.
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # This step is also the security gate. NuGet audit runs during restore and
+      # the build treats warnings as errors, so a package with a known advisory
+      # fails the build rather than shipping quietly.
+      - name: Restore dependencies
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore --configuration Release
+
+      - name: Run unit tests
+        run: >
+          dotnet test tests/Remit.UnitTests
+          --no-build
+          --configuration Release
+          --logger "trx;LogFileName=unit-tests.trx"
+          --results-directory TestResults
+
+      # if: always() so results are still uploaded when the tests fail, which is
+      # exactly when you want to read them.
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: TestResults
+          retention-days: 7
