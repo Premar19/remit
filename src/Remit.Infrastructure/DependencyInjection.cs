@@ -59,6 +59,7 @@ public static class DependencyInjection
     {
         services.AddHostedService<OutboxRelay>();
         services.AddHostedService<LedgerConsumer>();
+        services.AddHostedService<CompensationConsumer>();
 
         return services;
     }

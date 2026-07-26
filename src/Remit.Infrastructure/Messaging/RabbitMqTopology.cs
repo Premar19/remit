@@ -37,12 +37,8 @@ public static class RabbitMqTopology
     /// <summary>Receives PaymentRequested and applies double-entry postings.</summary>
     public const string LedgerQueue = "remit.ledger";
 
-    /// <summary>
-    /// Receives the outcome events. Nothing consumes it yet, but it is bound from the
-    /// start so those events are durably queued rather than silently discarded as
-    /// unroutable.
-    /// </summary>
-    public const string StatusQueue = "remit.status";
+    /// <summary>Receives PaymentReversed and posts compensating entries.</summary>
+    public const string CompensationQueue = "remit.compensation";
 
     public static async Task DeclareAsync(IChannel channel, string exchange, CancellationToken cancellationToken)
     {
@@ -60,9 +56,14 @@ public static class RabbitMqTopology
         await DeclareQueueAsync(channel, exchange, LedgerQueue,
             [nameof(PaymentRequested)], cancellationToken).ConfigureAwait(false);
 
-        await DeclareQueueAsync(channel, exchange, StatusQueue,
-            [nameof(PaymentSettled), nameof(PaymentFailed), nameof(PaymentReversed)],
-            cancellationToken).ConfigureAwait(false);
+        await DeclareQueueAsync(channel, exchange, CompensationQueue,
+            [nameof(PaymentReversed)], cancellationToken).ConfigureAwait(false);
+
+        // PaymentSettled and PaymentFailed are published to the exchange but no queue
+        // binds them: they are already durable in the Payments table, and nothing
+        // needs to react to them asynchronously. A topic exchange simply drops an
+        // unroutable message, so declaring a queue nobody drains would only grow
+        // without bound. A future status projector would add its own binding here.
     }
 
     private static async Task DeclareQueueAsync(

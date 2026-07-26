@@ -31,6 +31,8 @@ public sealed record CreatePaymentRequest(
 /// </param>
 public sealed record PaymentAcceptedResponse(Guid Id, string Status, bool AlreadyRequested);
 
+public sealed record ReversePaymentRequest(string Reason);
+
 public sealed record PaymentResponse(
     Guid Id,
     string IdempotencyKey,

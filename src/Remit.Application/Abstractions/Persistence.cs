@@ -28,6 +28,12 @@ public interface IPaymentRepository
 
     Task<Payment?> FindAsync(Guid id, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Loads a payment for modification. The returned instance is tracked, so a status
+    /// change and the domain events it raises are persisted by the unit of work.
+    /// </summary>
+    Task<Payment?> FindTrackedAsync(Guid id, CancellationToken cancellationToken);
+
     void Add(Payment payment);
 }
 

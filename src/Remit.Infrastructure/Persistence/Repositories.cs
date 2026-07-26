@@ -38,6 +38,10 @@ internal sealed class PaymentRepository(RemitDbContext context) : IPaymentReposi
             .AsNoTracking()
             .FirstOrDefaultAsync(payment => payment.Id == id, cancellationToken);
 
+    // Tracked, because the caller intends to change the payment's status.
+    public Task<Payment?> FindTrackedAsync(Guid id, CancellationToken cancellationToken) =>
+        context.Payments.FirstOrDefaultAsync(payment => payment.Id == id, cancellationToken);
+
     public void Add(Payment payment) => context.Payments.Add(payment);
 }
 

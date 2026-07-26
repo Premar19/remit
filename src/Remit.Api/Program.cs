@@ -103,6 +103,35 @@ app.MapGet("/payments/{id:guid}", async (
 })
 .WithSummary("Fetches a payment and its current status.");
 
+app.MapPost("/payments/{id:guid}/reverse", async (
+    Guid id,
+    ReversePaymentRequest request,
+    IPaymentRepository payments,
+    IUnitOfWork unitOfWork,
+    TimeProvider timeProvider,
+    CancellationToken cancellationToken) =>
+{
+    var payment = await payments.FindTrackedAsync(id, cancellationToken);
+
+    if (payment is null)
+    {
+        return Results.NotFound();
+    }
+
+    // Only a settled payment can be reversed; the domain enforces this and throws
+    // InvalidStateTransitionException otherwise, which the handler maps to 400. The
+    // transition raises PaymentReversed, which the compensation consumer acts on to
+    // post the reversing entries asynchronously.
+    payment.MarkReversed(request.Reason, timeProvider.GetUtcNow());
+
+    await unitOfWork.SaveChangesAsync(cancellationToken);
+
+    return Results.Accepted(
+        $"/payments/{payment.Id}",
+        new PaymentAcceptedResponse(payment.Id, payment.Status.ToString(), AlreadyRequested: false));
+})
+.WithSummary("Reverses a settled payment. Compensating entries are posted asynchronously.");
+
 await app.RunAsync();
 
 /// <summary>Exposed so the integration tests can host the API in-process.</summary>

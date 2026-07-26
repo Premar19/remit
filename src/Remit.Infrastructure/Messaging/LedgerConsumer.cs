@@ -1,12 +1,8 @@
-using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using RabbitMQ.Client;
-using RabbitMQ.Client.Events;
-using Remit.Application.Abstractions;
+using Remit.Domain.Common;
 using Remit.Domain.Ledgers;
 using Remit.Domain.Payments;
 using Remit.Domain.Payments.Events;
@@ -28,182 +24,25 @@ public sealed class LedgerConsumer(
     IServiceScopeFactory scopeFactory,
     IOptions<RabbitMqOptions> options,
     TimeProvider timeProvider,
-    ILogger<LedgerConsumer> logger) : BackgroundService
+    ILogger<LedgerConsumer> logger)
+    : MessageConsumerBase(connections, scopeFactory, options, timeProvider, logger)
 {
-    public const string ConsumerName = "LedgerConsumer";
+    private readonly TimeProvider _timeProvider = timeProvider;
+    private readonly ILogger<LedgerConsumer> _logger = logger;
 
-    /// <summary>
-    /// How many deliveries are handled at once.
-    ///
-    /// Greater than one deliberately. With the default of one the consumer is
-    /// single-threaded, two payments from the same account can never collide, and the
-    /// optimistic concurrency control would be dead code that looks correct.
-    /// </summary>
-    private const ushort DispatchConcurrency = 5;
+    protected override string QueueName => RabbitMqTopology.LedgerQueue;
 
-    /// <summary>
-    /// A losing writer re-reads and tries again. The limit exists because a genuinely
-    /// hot account could otherwise retry indefinitely.
-    /// </summary>
-    private const int MaxConcurrencyAttempts = 5;
+    protected override string ConsumerName => nameof(LedgerConsumer);
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        logger.LogInformation("Ledger consumer starting.");
-
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try
-            {
-                await ConsumeUntilClosedAsync(stoppingToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception exception)
-            {
-                logger.LogWarning(exception, "Ledger consumer disconnected; reconnecting shortly.");
-
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(5), timeProvider, stoppingToken)
-                        .ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-            }
-        }
-
-        logger.LogInformation("Ledger consumer stopped.");
-    }
-
-    private async Task ConsumeUntilClosedAsync(CancellationToken stoppingToken)
-    {
-        var connection = await connections.GetConnectionAsync(stoppingToken).ConfigureAwait(false);
-
-        await using var channel = await connection.CreateChannelAsync(
-            new CreateChannelOptions(
-                publisherConfirmationsEnabled: false,
-                publisherConfirmationTrackingEnabled: false,
-                consumerDispatchConcurrency: DispatchConcurrency),
-            cancellationToken: stoppingToken).ConfigureAwait(false);
-
-        await RabbitMqTopology
-            .DeclareAsync(channel, options.Value.Exchange, stoppingToken)
-            .ConfigureAwait(false);
-
-        await channel.BasicQosAsync(0, prefetchCount: 10, global: false, stoppingToken)
-            .ConfigureAwait(false);
-
-        var consumer = new AsyncEventingBasicConsumer(channel);
-        consumer.ReceivedAsync += (_, delivery) => HandleDeliveryAsync(channel, delivery, stoppingToken);
-
-        // autoAck false: the broker keeps the message until the work has committed.
-        await channel.BasicConsumeAsync(
-            RabbitMqTopology.LedgerQueue,
-            autoAck: false,
-            consumer,
-            stoppingToken).ConfigureAwait(false);
-
-        logger.LogInformation(
-            "Ledger consumer listening on {Queue} with dispatch concurrency {Concurrency}.",
-            RabbitMqTopology.LedgerQueue,
-            DispatchConcurrency);
-
-        while (!stoppingToken.IsCancellationRequested && channel.IsOpen)
-        {
-            await Task.Delay(TimeSpan.FromSeconds(1), timeProvider, stoppingToken).ConfigureAwait(false);
-        }
-    }
-
-    private async Task HandleDeliveryAsync(
-        IChannel channel,
-        BasicDeliverEventArgs delivery,
+    protected override async Task ApplyAsync(
+        IDomainEvent domainEvent,
+        RemitDbContext context,
         CancellationToken cancellationToken)
     {
-        try
+        if (domainEvent is not PaymentRequested requested)
         {
-            var typeName = delivery.BasicProperties.Type ?? string.Empty;
-            var payload = Encoding.UTF8.GetString(delivery.Body.Span);
-
-            if (DomainEventContracts.Deserialize(typeName, payload) is PaymentRequested requested)
-            {
-                await ApplyWithRetryAsync(requested, cancellationToken).ConfigureAwait(false);
-            }
-
-            await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, cancellationToken)
-                .ConfigureAwait(false);
+            return;
         }
-        catch (Exception exception)
-        {
-            logger.LogError(
-                exception,
-                "Failed to apply ledger for message {MessageId}.",
-                delivery.BasicProperties.MessageId);
-
-            // requeue: false for now. Retry with backoff and dead-lettering arrives
-            // in the next step.
-            await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: false, cancellationToken)
-                .ConfigureAwait(false);
-        }
-    }
-
-    private async Task ApplyWithRetryAsync(PaymentRequested requested, CancellationToken cancellationToken)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                await ApplyOnceAsync(requested, cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            catch (DuplicateKeyException)
-            {
-                // The ProcessedMessage insert collided, so this message has already
-                // been applied. Nothing to undo: the transaction that would have
-                // double-posted was rejected in its entirety.
-                logger.LogInformation(
-                    "Message {EventId} was already handled by {Consumer}; skipping duplicate.",
-                    requested.EventId,
-                    ConsumerName);
-
-                return;
-            }
-            catch (ConcurrencyConflictException) when (attempt < MaxConcurrencyAttempts)
-            {
-                // Another transaction changed one of the accounts after this one read
-                // it, so the balance this decision was based on is stale. Discard the
-                // work and redo it against fresh state; the next attempt gets its own
-                // scope and therefore its own DbContext.
-                logger.LogInformation(
-                    "Concurrency conflict applying payment {PaymentId} (attempt {Attempt}); retrying.",
-                    requested.PaymentId,
-                    attempt);
-            }
-        }
-    }
-
-    private async Task ApplyOnceAsync(PaymentRequested requested, CancellationToken cancellationToken)
-    {
-        await using var scope = scopeFactory.CreateAsyncScope();
-        var context = scope.ServiceProvider.GetRequiredService<RemitDbContext>();
-        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-
-        // Claim the message before doing anything else.
-        //
-        // This row is inserted in the same transaction as the postings below, so
-        // "this message was handled" and the handling itself commit together or not
-        // at all. A duplicate delivery violates the (MessageId, ConsumerName) primary
-        // key and the database rejects the entire transaction, which is what makes
-        // at-least-once delivery harmless. Checking first and inserting afterwards
-        // would leave a window where two deliveries both pass the check.
-        context.ProcessedMessages.Add(ProcessedMessage.Create(
-            requested.EventId,
-            ConsumerName,
-            timeProvider.GetUtcNow()));
 
         var payment = await context.Payments
             .FirstOrDefaultAsync(candidate => candidate.Id == requested.PaymentId, cancellationToken)
@@ -211,21 +50,15 @@ public sealed class LedgerConsumer(
 
         if (payment is null)
         {
-            logger.LogWarning("Payment {PaymentId} no longer exists; recording as handled.", requested.PaymentId);
-            await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            _logger.LogWarning("Payment {PaymentId} no longer exists; recording as handled.", requested.PaymentId);
             return;
         }
 
-        // Defence in depth. The ProcessedMessage claim above is the real guarantee;
-        // this catches a second, distinct message arriving for the same payment.
+        // Defence in depth. The message claim in the base is the real guarantee against
+        // duplicates; this catches a second, distinct message arriving for one payment.
         if (payment.Status != PaymentStatus.Pending)
         {
-            logger.LogInformation(
-                "Payment {PaymentId} is already {Status}; recording message as handled.",
-                payment.Id,
-                payment.Status);
-
-            await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("Payment {PaymentId} is already {Status}; skipping.", payment.Id, payment.Status);
             return;
         }
 
@@ -238,7 +71,7 @@ public sealed class LedgerConsumer(
             .ConfigureAwait(false);
 
         var amount = Money.Of(requested.Amount, requested.CurrencyCode);
-        var now = timeProvider.GetUtcNow();
+        var now = _timeProvider.GetUtcNow();
 
         // The balance is derived, never stored: sum every entry posted to this account.
         // This read is only trustworthy because Ledger.Transfer writes to the account
@@ -252,10 +85,8 @@ public sealed class LedgerConsumer(
 
         if (!source.AllowsOverdraft && balance.IsLessThan(amount))
         {
-            payment.MarkFailed(
-                $"Insufficient funds: balance is {balance} but {amount} was requested.", now);
-
-            logger.LogInformation("Payment {PaymentId} failed: insufficient funds.", payment.Id);
+            payment.MarkFailed($"Insufficient funds: balance is {balance} but {amount} was requested.", now);
+            _logger.LogInformation("Payment {PaymentId} failed: insufficient funds.", payment.Id);
         }
         else
         {
@@ -264,11 +95,7 @@ public sealed class LedgerConsumer(
             context.LedgerEntries.AddRange(entries);
             payment.MarkSettled(now);
 
-            logger.LogInformation("Payment {PaymentId} settled for {Amount}.", payment.Id, amount);
+            _logger.LogInformation("Payment {PaymentId} settled for {Amount}.", payment.Id, amount);
         }
-
-        // One transaction: the ProcessedMessage claim, the ledger entries, the
-        // payment's new status, and the outcome event written to the outbox.
-        await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 }
