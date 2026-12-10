@@ -72,3 +72,45 @@ jobs:
           name: unit-test-results
           path: TestResults
           retention-days: 7
+
+  integration-tests:
+    name: Integration tests (Testcontainers)
+    runs-on: ubuntu-latest
+
+    # A separate job, on its own runner, running in parallel with the unit tests.
+    # These spin up real SQL Server and RabbitMQ containers and take minutes, so
+    # keeping them apart means the fast unit feedback is never held up by them.
+    # GitHub's Ubuntu runners ship with Docker, which is all Testcontainers needs:
+    # it starts the containers, waits for them to be healthy, and tears them down.
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Install the .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # dotnet test restores and builds the project and its dependencies, then runs
+      # the four proofs end to end against the real containers.
+      - name: Run integration tests
+        run: >
+          dotnet test tests/Remit.IntegrationTests
+          --configuration Release
+          --logger "trx;LogFileName=integration-tests.trx"
+          --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-test-results
+          path: TestResults
+          retention-days: 7
