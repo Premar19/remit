@@ -1,0 +1,163 @@
+.page {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 1.5rem;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: #1f2933;
+}
+
+.masthead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 1.25rem;
+}
+
+.masthead h1 {
+    margin: 0;
+    font-size: 1.9rem;
+    letter-spacing: -0.02em;
+}
+
+.sub {
+    margin: 0;
+    color: #7b8794;
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+}
+
+.health {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.6rem 1rem;
+    border-radius: 10px;
+    font-weight: 600;
+    font-size: 0.95rem;
+}
+
+.health.ok { background: #e3f9e5; color: #0b6b2e; }
+.health.bad { background: #fde8e8; color: #a61b1b; }
+
+.health .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.health-detail {
+    display: flex;
+    gap: 0.75rem;
+    font-weight: 500;
+    font-size: 0.8rem;
+    opacity: 0.8;
+    margin-left: 0.4rem;
+}
+
+.tiles {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+}
+
+.tile {
+    padding: 1rem;
+    border-radius: 12px;
+    background: #f5f7fa;
+    border: 1px solid #e4e7eb;
+}
+
+.tile-value { font-size: 2rem; font-weight: 700; line-height: 1; }
+.tile-label { margin-top: 0.35rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: #616e7c; }
+
+.tile.status-pending .tile-value { color: #b7791f; }
+.tile.status-settled .tile-value { color: #0b6b2e; }
+.tile.status-failed .tile-value { color: #a61b1b; }
+.tile.status-reversed .tile-value { color: #5c4bb3; }
+
+.grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+
+.card {
+    background: #ffffff;
+    border: 1px solid #e4e7eb;
+    border-radius: 12px;
+    padding: 1rem 1.1rem;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+}
+
+.card h2 {
+    margin: 0 0 0.75rem;
+    font-size: 0.95rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #52606d;
+}
+
+table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+th, td { text-align: left; padding: 0.45rem 0.5rem; border-bottom: 1px solid #f0f2f5; }
+th { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: #9aa5b1; font-weight: 600; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.82rem; }
+.negative { color: #a61b1b; }
+
+.badge {
+    display: inline-block;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
+.badge.status-pending { background: #fdf0d5; color: #8a5a00; }
+.badge.status-settled { background: #e3f9e5; color: #0b6b2e; }
+.badge.status-failed { background: #fde8e8; color: #a61b1b; }
+.badge.status-reversed { background: #ece9fb; color: #5c4bb3; }
+
+.pill {
+    margin-left: 0.4rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 6px;
+    background: #eef2ff;
+    color: #3949ab;
+    font-size: 0.68rem;
+    font-weight: 600;
+}
+
+.reason { margin-left: 0.4rem; color: #a61b1b; font-size: 0.72rem; cursor: help; text-decoration: underline dotted; }
+
+.error-cell {
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #a61b1b;
+}
+
+.replay {
+    padding: 0.25rem 0.7rem;
+    border-radius: 7px;
+    border: 1px solid #c05621;
+    background: #fff;
+    color: #c05621;
+    font-weight: 600;
+    font-size: 0.78rem;
+    cursor: pointer;
+}
+
+.replay:hover { background: #fffaf5; }
+.replay:disabled { opacity: 0.5; cursor: default; }
+
+tr.replayed { opacity: 0.5; }
+
+.muted { color: #9aa5b1; font-size: 0.85rem; }
+.foot { margin-top: 0.5rem; text-align: right; }
+.error { background: #fde8e8; color: #a61b1b; padding: 0.6rem 1rem; border-radius: 8px; margin-bottom: 1rem; }

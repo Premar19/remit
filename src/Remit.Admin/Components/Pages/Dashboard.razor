@@ -1,0 +1,221 @@
+@page "/"
+@rendermode InteractiveServer
+@using Remit.Admin.Services
+@using Remit.Domain.Payments
+@implements IDisposable
+@inject DashboardQueries Queries
+@inject ReplayService Replay
+
+<PageTitle>Remit operations</PageTitle>
+
+<div class="page">
+    <header class="masthead">
+        <div>
+            <h1>Remit</h1>
+            <p class="sub">operations dashboard</p>
+        </div>
+        @if (_snapshot is not null)
+        {
+            <div class="health @(_snapshot.Health.IsBalanced ? "ok" : "bad")">
+                @if (_snapshot.Health.IsBalanced)
+                {
+                    <span class="dot"></span><span>Ledger balanced</span>
+                }
+                else
+                {
+                    <span class="dot"></span><span>Ledger NOT balanced</span>
+                }
+                <span class="health-detail">
+                    @foreach (var total in _snapshot.Health.Totals)
+                    {
+                        <span>@total.Currency sum @total.Total.ToString("0.00")</span>
+                    }
+                </span>
+            </div>
+        }
+    </header>
+
+    @if (_error is not null)
+    {
+        <div class="error">@_error</div>
+    }
+
+    @if (_snapshot is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else
+    {
+        <section class="tiles">
+            @foreach (var status in _statuses)
+            {
+                <div class="tile status-@status.ToString().ToLowerInvariant()">
+                    <div class="tile-value">@(_snapshot.StatusCounts.TryGetValue(status, out var c) ? c : 0)</div>
+                    <div class="tile-label">@status</div>
+                </div>
+            }
+        </section>
+
+        <div class="grid">
+            <section class="card">
+                <h2>Accounts</h2>
+                <table>
+                    <thead>
+                        <tr><th>Account</th><th class="num">Balance</th><th>Ccy</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var account in _snapshot.Balances)
+                        {
+                            <tr>
+                                <td>
+                                    @account.Name
+                                    @if (account.AllowsOverdraft)
+                                    {
+                                        <span class="pill">funding</span>
+                                    }
+                                </td>
+                                <td class="num @(account.Balance < 0 ? "negative" : "")">@account.Balance.ToString("0.00")</td>
+                                <td>@account.Currency</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </section>
+
+            <section class="card">
+                <h2>Recent payments</h2>
+                <table>
+                    <thead>
+                        <tr><th>Key</th><th class="num">Amount</th><th>Status</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var payment in _snapshot.RecentPayments)
+                        {
+                            <tr>
+                                <td class="mono" title="@payment.Id">@payment.IdempotencyKey</td>
+                                <td class="num">@payment.Amount.ToString("0.00") @payment.Currency</td>
+                                <td>
+                                    <span class="badge status-@payment.Status.ToString().ToLowerInvariant()">@payment.Status</span>
+                                    @if (payment.Status == PaymentStatus.Failed && payment.FailureReason is not null)
+                                    {
+                                        <span class="reason" title="@payment.FailureReason">why?</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </section>
+        </div>
+
+        <section class="card">
+            <h2>Dead-letter queue</h2>
+            @if (_snapshot.DeadLetters.Count == 0)
+            {
+                <p class="muted">Empty — nothing has failed past its retries.</p>
+            }
+            else
+            {
+                <table>
+                    <thead>
+                        <tr><th>Type</th><th>Error</th><th class="num">Attempts</th><th>Failed</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var deadLetter in _snapshot.DeadLetters)
+                        {
+                            <tr class="@(deadLetter.ReplayedAt is not null ? "replayed" : "")">
+                                <td class="mono">@deadLetter.Type</td>
+                                <td class="error-cell" title="@deadLetter.Error">@deadLetter.Error</td>
+                                <td class="num">@deadLetter.Attempts</td>
+                                <td>@deadLetter.FailedAt.LocalDateTime.ToString("HH:mm:ss")</td>
+                                <td>
+                                    @if (deadLetter.ReplayedAt is not null)
+                                    {
+                                        <span class="muted">replayed</span>
+                                    }
+                                    else
+                                    {
+                                        <button class="replay" disabled="@_replaying" @onclick="() => OnReplay(deadLetter.Id)">Replay</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+
+        <footer class="foot muted">
+            Auto-refreshing every second · last updated @_lastUpdated.ToString("HH:mm:ss")
+        </footer>
+    }
+</div>
+
+@code {
+    private static readonly PaymentStatus[] _statuses =
+        [PaymentStatus.Pending, PaymentStatus.Settled, PaymentStatus.Failed, PaymentStatus.Reversed];
+
+    private readonly CancellationTokenSource _cts = new();
+    private DashboardSnapshot? _snapshot;
+    private DateTimeOffset _lastUpdated;
+    private string? _error;
+    private bool _replaying;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+        _ = RefreshLoopAsync();
+    }
+
+    private async Task RefreshLoopAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+            {
+                await RefreshAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The component is being disposed; stop quietly.
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            _snapshot = await Queries.LoadAsync(_cts.Token);
+            _lastUpdated = DateTimeOffset.Now;
+            _error = null;
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutting down.
+        }
+        catch (Exception exception)
+        {
+            _error = $"Could not reach the database: {exception.Message}";
+        }
+    }
+
+    private async Task OnReplay(Guid deadLetterId)
+    {
+        _replaying = true;
+        try
+        {
+            await Replay.ReplayAsync(deadLetterId, _cts.Token);
+            await RefreshAsync();
+        }
+        finally
+        {
+            _replaying = false;
+        }
+    }
+
+    public void Dispose() => _cts.Cancel();
+}

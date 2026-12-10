@@ -1,0 +1,16 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Remit.Application\Remit.Application.csproj" />
+    <ProjectReference Include="..\Remit.Infrastructure\Remit.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <UserSecretsId>367550f8-820f-4187-a145-d4ae6b5916d4</UserSecretsId>
+  </PropertyGroup>
+
+</Project>

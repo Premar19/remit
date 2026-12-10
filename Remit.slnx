@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Remit.Admin/Remit.Admin.csproj" />
     <Project Path="src/Remit.Api/Remit.Api.csproj" />
     <Project Path="src/Remit.Application/Remit.Application.csproj" />
     <Project Path="src/Remit.Domain/Remit.Domain.csproj" />
